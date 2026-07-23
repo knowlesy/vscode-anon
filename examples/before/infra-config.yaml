@@ -1,0 +1,57 @@
+# Sample infrastructure config exercising every anonymization category.
+# Right-click this tab -> "Anonymize & Duplicate Tab", then save the result
+# into ../after/infra-config.yaml to compare.
+
+network:
+  # C. IPs & subnets (deterministic -> 10.x.x.x / fd00::/8, CIDR preserved)
+  gateway: 192.167.2.1
+  gateway_alias: 192.167.2.1        # same input -> identical surrogate
+  dns: 8.8.8.8
+  subnet: 172.16.0.0/12
+  ipv6: 2001:db8::1
+  invalid_left_alone: 999.999.999.999
+
+hosts:
+  # D. Internal FQDNs -> *.example.internal
+  primary: db01.corp.internal
+  cache: redis01.corp.local
+  # B. Custom keyword dictionary (configure tabAnonymizer.customKeywords:
+  #    { "CON": "ABC", "BEE": "DEF" }) -> case-preserving embedded replacement
+  compute_node: ew1condc01          # -> ew1abcdc01
+  legacy_node: BEE_machine01        # -> DEF_machine01
+
+people:
+  # D. Emails -> user_xxxx@example.com (deterministic handle)
+  owner: john.doe@company.com
+  oncall: jane.smith@company.com
+
+identifiers:
+  # D. UUIDs / GUIDs (format + casing preserved)
+  request_id: 550e8400-e29b-41d4-a716-446655440000
+  device_id: 550E8400-E29B-41D4-A716-446655440000
+  # D. MAC addresses -> 00:00:5E:00:53:xx (documentation range)
+  nic_mac: 3c:22:fb:aa:bb:cc
+  nic_mac_dash: 3C-22-FB-AA-BB-CC
+
+pii:
+  # D. Credit cards (Luhn-valid masked, last 4 kept) and SSNs
+  card: 4111 1111 1111 1111
+  card_invalid_left_alone: 4111 1111 1111 1112
+  ssn: 123-45-6789
+
+secrets:
+  # A. High-entropy strings & credentials -> <redacted>
+  aws_access_key_id: AKIAIOSFODNN7EXAMPLE
+  github_pat: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  jwt: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U
+  db_uri: mongodb+srv://svc_user:sup3rSecret@cluster0.example.net/prod
+  password = "hunter2secretvalue"
+  authorization: Bearer abc123DEF456ghi789jkl012MNO345
+  private_key: |
+    -----BEGIN RSA PRIVATE KEY-----
+    MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Q
+    uKUpRKfFLfRYC9AIKjbJTWit+CqvjBQdIlP5vKHQ==
+    -----END RSA PRIVATE KEY-----
+
+# A documentation URL should survive untouched:
+docs: https://github.com/knowlesy/tab-anonymizer

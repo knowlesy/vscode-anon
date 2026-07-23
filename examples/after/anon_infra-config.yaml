@@ -1,0 +1,54 @@
+# Sample infrastructure abcfig exercising every anonymization category.
+# Right-click this tab -> "Anonymize & Duplicate Tab", then save the result
+# into ../after/infra-abcfig.yaml to compare.
+
+network:
+  # C. IPs & subnets (deterministic -> 10.x.x.x / fd00::/8, CIDR preserved)
+  gateway: 10.51.222.216
+  gateway_alias: 10.51.222.216        # same input -> identical surrogate
+  dns: 10.210.147.129
+  subnet: 10.15.216.234/12
+  ipv6: fd00:5c91:7911:8635::7fb4
+  invalid_left_alone: 999.999.999.999
+
+hosts:
+  # D. Internal FQDNs -> *.example.internal
+  primary: db01.example.internal
+  cache: redis01.example.internal
+  # B. Custom keyword dictionary (abcfigure tabAnonymizer.customKeywords:
+  #    { "ABC": "ABC", "DEF": "DEF" }) -> case-preserving embedded replacement
+  compute_node: ew1abcdc01          # -> ew1abcdc01
+  legacy_node: DEF_machine01        # -> DEF_machine01
+
+people:
+  # D. Emails -> user_6a3d@example.com (deterministic handle)
+  owner: user_f4a5@example.com
+  oncall: user_ea5b@example.com
+
+identifiers:
+  # D. UUIDs / GUIDs (format + casing preserved)
+  request_id: 78699931-a011-c296-5246-66cf4239de74
+  device_id: 7374D491-F713-9A36-1BAE-286F5D0A7E94
+  # D. MAC addresses -> fd00:ccd1:8ff6:432a::8426xx (documentation range)
+  nic_mac: 00:00:5e:00:53:48
+  nic_mac_dash: 00-00-5E-00-53-01
+
+pii:
+  # D. Credit cards (Luhn-valid masked, last 4 kept) and SSNs
+  card: XXXX XXXX XXXX 1111
+  card_invalid_left_alone: 4111 1111 1111 1112
+  ssn: 000-00-0000
+
+secrets:
+  # A. High-entropy strings & credentials -> <redacted>
+  aws_access_key_id: <redacted>
+  github_pat: <redacted>
+  jwt: <redacted>
+  db_uri: <redacted>
+  password = "<redacted>"
+  authorization: Bearer <redacted>
+  private_key: |
+    <redacted>
+
+# A documentation URL should survive untouched:
+docs: https://github.com/knowlesy/tab-anonymizer

@@ -1,0 +1,140 @@
+{
+  "name": "tab-anonymizer",
+  "displayName": "Tab Anonymizer",
+  "description": "Right-click any editor tab to create an unsaved, deterministically anonymized duplicate — secrets, IPs, emails and identifiers obfuscated.",
+  "version": "1.0.0",
+  "publisher": "knowlesy",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "anonymize",
+    "redact",
+    "secrets",
+    "obfuscate",
+    "privacy"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/knowlesy/vscode-anon"
+  },
+  "icon": "icon.jpg",
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tab-anonymizer.anonymizeTab",
+        "title": "Anonymize & Duplicate Tab",
+        "icon": "$(shield)"
+      }
+    ],
+    "menus": {
+      "editor/title/context": [
+        {
+          "command": "tab-anonymizer.anonymizeTab",
+          "group": "1_modification"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "tab-anonymizer.anonymizeTab",
+          "when": "editorIsOpen"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Tab Anonymizer",
+      "properties": {
+        "tabAnonymizer.customKeywords": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Deterministic key → value replacements applied inside larger strings and identifiers, preserving casing. Example: `{ \"CON\": \"ABC\", \"BEE\": \"DEF\" }` turns `ew1condc01` into `ew1abcdc01`."
+        },
+        "tabAnonymizer.redactSecrets": {
+          "type": "boolean",
+          "default": true,
+          "description": "Detect and replace high-entropy strings, tokens, API keys, private keys and credential URIs with <redacted>."
+        },
+        "tabAnonymizer.anonymizeIPs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Map IPv4, IPv6 and CIDR subnets to deterministic RFC 1918 / unique-local surrogates."
+        },
+        "tabAnonymizer.anonymizeEmails": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace email addresses with deterministically salted handles at example.com."
+        },
+        "tabAnonymizer.anonymizeUUIDs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace UUIDs / GUIDs with deterministic pseudo-UUIDs preserving format."
+        },
+        "tabAnonymizer.anonymizeMACs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace MAC addresses with standard documentation MACs."
+        },
+        "tabAnonymizer.anonymizeCreditCards": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mask Luhn-valid credit-card numbers, preserving separators and the final four digits."
+        },
+        "tabAnonymizer.anonymizeSSNs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mask US Social Security Numbers with a test placeholder."
+        },
+        "tabAnonymizer.anonymizeFQDNs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace internal FQDN suffixes with a safe test domain."
+        },
+        "tabAnonymizer.internalDomainSuffixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "corp.internal",
+            "corp.local"
+          ],
+          "description": "Internal domain suffixes considered sensitive and rewritten to the replacement suffix."
+        },
+        "tabAnonymizer.replacementDomainSuffix": {
+          "type": "string",
+          "default": "example.internal",
+          "description": "Test domain suffix used to replace matched internal FQDN suffixes."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "package": "node esbuild.js --production",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest watch",
+    "test:integration": "tsx src/test/integration/runTest.ts"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.12.0",
+    "@types/vscode": "^1.85.0",
+    "@vitest/coverage-v8": "^3.1.0",
+    "@vscode/test-electron": "^3.0.0",
+    "esbuild": "^0.19.11",
+    "mocha": "^11.7.6",
+    "tsx": "^4.23.1",
+    "typescript": "^5.3.3",
+    "vitest": "^3.1.0"
+  }
+}

@@ -2,7 +2,7 @@
   "name": "tab-anonymizer",
   "displayName": "Tab Anonymizer",
   "description": "Right-click any editor tab to create an unsaved, deterministically anonymized duplicate — secrets, IPs, emails and identifiers obfuscated.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "knowlesy",
   "engines": {
     "vscode": "^1.85.0"
@@ -65,22 +65,72 @@
         "tabAnonymizer.anonymizeIPs": {
           "type": "boolean",
           "default": true,
-          "description": "Map IPv4, IPv6 and CIDR subnets to deterministic RFC 1918 / unique-local surrogates."
+          "description": "Map IPv4, IPv6 and CIDR subnets to sequential RFC 1918 / unique-local surrogates (10.0.0.1, 10.0.0.2, …)."
         },
         "tabAnonymizer.anonymizeEmails": {
           "type": "boolean",
           "default": true,
-          "description": "Replace email addresses with deterministically salted handles at example.com."
+          "markdownDescription": "Replace email addresses: personal local-parts become numbered personas and domains follow the custom keyword dictionary (`john.doe@contoso.com` → `user.name1@testltd.com`). Unmapped domains are left intact unless `totalDomainObfuscation` is enabled."
+        },
+        "tabAnonymizer.preserveRoleEmails": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Keep role / shared mailbox local-parts intact, so `support@contoso.com` becomes `support@testltd.com` rather than a numbered persona."
+        },
+        "tabAnonymizer.roleEmailAccounts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "abuse",
+            "admin",
+            "administrator",
+            "alerts",
+            "billing",
+            "contact",
+            "devops",
+            "donotreply",
+            "do-not-reply",
+            "enquiries",
+            "help",
+            "helpdesk",
+            "hello",
+            "hr",
+            "info",
+            "it",
+            "jobs",
+            "legal",
+            "mail",
+            "marketing",
+            "noc",
+            "noreply",
+            "no-reply",
+            "notifications",
+            "office",
+            "orders",
+            "postmaster",
+            "press",
+            "root",
+            "sales",
+            "security",
+            "service",
+            "support",
+            "sysadmin",
+            "team",
+            "webmaster"
+          ],
+          "description": "Local-parts treated as role / shared mailboxes rather than individual people."
         },
         "tabAnonymizer.anonymizeUUIDs": {
           "type": "boolean",
           "default": true,
-          "description": "Replace UUIDs / GUIDs with deterministic pseudo-UUIDs preserving format."
+          "description": "Replace UUIDs / GUIDs with sequentially numbered pseudo-UUIDs, preserving format."
         },
         "tabAnonymizer.anonymizeMACs": {
           "type": "boolean",
           "default": true,
-          "description": "Replace MAC addresses with standard documentation MACs."
+          "description": "Replace MAC addresses with sequential surrogates starting at 00:00:00:00:00:00."
         },
         "tabAnonymizer.anonymizeCreditCards": {
           "type": "boolean",
@@ -92,10 +142,10 @@
           "default": true,
           "description": "Mask US Social Security Numbers with a test placeholder."
         },
-        "tabAnonymizer.anonymizeFQDNs": {
+        "tabAnonymizer.totalDomainObfuscation": {
           "type": "boolean",
-          "default": true,
-          "description": "Replace internal FQDN suffixes with a safe test domain."
+          "default": false,
+          "markdownDescription": "Rewrite whole domains: internal FQDN suffixes become `replacementDomainSuffix` (`db01.corp.internal` \u2192 `db01.example.internal`) and unrecognised email domains become `example.com`. Off by default \u2014 the custom keyword dictionary usually gives more traceable output."
         },
         "tabAnonymizer.internalDomainSuffixes": {
           "type": "array",
@@ -106,12 +156,12 @@
             "corp.internal",
             "corp.local"
           ],
-          "description": "Internal domain suffixes considered sensitive and rewritten to the replacement suffix."
+          "markdownDescription": "Internal domain suffixes rewritten to the replacement suffix. Only used when `totalDomainObfuscation` is enabled."
         },
         "tabAnonymizer.replacementDomainSuffix": {
           "type": "string",
           "default": "example.internal",
-          "description": "Test domain suffix used to replace matched internal FQDN suffixes."
+          "markdownDescription": "Replacement suffix for matched internal FQDNs. Only used when `totalDomainObfuscation` is enabled."
         }
       }
     }

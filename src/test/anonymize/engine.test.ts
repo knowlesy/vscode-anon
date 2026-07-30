@@ -42,9 +42,18 @@ describe('secret redaction', () => {
         expect(anonymizeText(jwt)).toBe('<redacted>');
     });
 
-    it('redacts PEM private key blocks', () => {
+    it('redacts the body of PEM private key blocks but keeps the markers', () => {
         const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJB\nabc123\n-----END RSA PRIVATE KEY-----';
-        expect(anonymizeText(pem)).toBe('<redacted>');
+        expect(anonymizeText(pem)).toBe(
+            '-----BEGIN RSA PRIVATE KEY-----\n<redacted>\n-----END RSA PRIVATE KEY-----',
+        );
+    });
+
+    it('preserves the indentation of an embedded key block', () => {
+        const pem = 'key: |\n    -----BEGIN RSA PRIVATE KEY-----\n    MIIBOgIBAAJB\n    -----END RSA PRIVATE KEY-----';
+        expect(anonymizeText(pem)).toBe(
+            'key: |\n    -----BEGIN RSA PRIVATE KEY-----\n    <redacted>\n    -----END RSA PRIVATE KEY-----',
+        );
     });
 
     it('redacts credential database URIs', () => {
@@ -79,10 +88,11 @@ describe('secret redaction', () => {
 // ─── C. IP & subnet mapping ────────────────────────────────────────────────
 
 describe('IP anonymization', () => {
-    it('maps IPv4 into the 10.0.0.0/8 block', () => {
-        const out = anonymizeText('addr 192.167.2.1');
-        expect(out).toMatch(/addr 10\.\d{1,3}\.\d{1,3}\.\d{1,3}/);
-        expect(out).not.toContain('192.167.2.1');
+    it('allocates IPv4 surrogates sequentially from 10.0.0.1', () => {
+        expect(anonymizeText('addr 192.167.2.1')).toBe('addr 10.0.0.1');
+        expect(anonymizeText('a 192.167.2.1 b 8.8.8.8 c 192.167.2.1')).toBe(
+            'a 10.0.0.1 b 10.0.0.2 c 10.0.0.1',
+        );
     });
 
     it('preserves CIDR suffixes', () => {
@@ -97,7 +107,7 @@ describe('IP anonymization', () => {
 
     it('maps IPv6 into the fd00::/8 range', () => {
         const out = anonymizeText('addr 2001:db8::1');
-        expect(out).toContain('fd00:');
+        expect(out).toBe('addr fd00::1');
         expect(out).not.toContain('2001:db8::1');
     });
 
@@ -110,25 +120,97 @@ describe('IP anonymization', () => {
 // ─── D. Emails ─────────────────────────────────────────────────────────────
 
 describe('email anonymization', () => {
-    it('replaces emails with salted example.com handles', () => {
-        const out = anonymizeText('john.doe@company.com');
-        expect(out).toMatch(/^user_[0-9a-f]{4}@example\.com$/);
+    const keywords = { contoso: 'testltd' };
+
+    it('replaces personal addresses with a numbered persona', () => {
+        const out = anonymizeText('john.doe@contoso.com', { customKeywords: keywords });
+        expect(out).toBe('user.name1@testltd.com');
+    });
+
+    it('keeps role mailboxes intact', () => {
+        const out = anonymizeText('support@contoso.com', { customKeywords: keywords });
+        expect(out).toBe('support@testltd.com');
+    });
+
+    it('numbers distinct people and reuses the same persona per person', () => {
+        const out = anonymizeText(
+            'john.doe@contoso.com jane.roe@contoso.com john.doe@contoso.com',
+            { customKeywords: keywords },
+        );
+        expect(out).toBe('user.name1@testltd.com user.name2@testltd.com user.name1@testltd.com');
+    });
+
+    it('keeps one persona for a person across domains', () => {
+        const out = anonymizeText('john.doe@contoso.com john.doe@other.com', {
+            customKeywords: keywords,
+        });
+        expect(out).toBe('user.name1@testltd.com user.name1@other.com');
+    });
+
+    it('preserves the local-part separator', () => {
+        expect(anonymizeText('john_doe@contoso.com', { customKeywords: keywords }))
+            .toBe('user_name1@testltd.com');
+        expect(anonymizeText('john-doe@contoso.com', { customKeywords: keywords }))
+            .toBe('user-name1@testltd.com');
+    });
+
+    it('collapses single-token local-parts to a numbered user', () => {
+        expect(anonymizeText('jdoe@contoso.com', { customKeywords: keywords }))
+            .toBe('user1@testltd.com');
+    });
+
+    it('preserves upper-case local-parts', () => {
+        expect(anonymizeText('JOHN.DOE@contoso.com', { customKeywords: keywords }))
+            .toBe('USER.NAME1@testltd.com');
+    });
+
+    it('leaves unmapped domains intact by default', () => {
+        expect(anonymizeText('john.doe@company.com')).toBe('user.name1@company.com');
+    });
+
+    it('falls back to example.com under totalDomainObfuscation', () => {
+        expect(anonymizeText('john.doe@company.com', { totalDomainObfuscation: true }))
+            .toBe('user.name1@example.com');
+    });
+
+    it('rewrites internal domain suffixes under totalDomainObfuscation', () => {
+        const opts = { totalDomainObfuscation: true };
+        expect(anonymizeText('john.doe@corp.internal', opts)).toBe('user.name1@example.internal');
+        expect(anonymizeText('john.doe@mail.corp.internal', opts)).toBe(
+            'user.name1@mail.example.internal',
+        );
+    });
+
+    it('can disable role-mailbox preservation', () => {
+        const out = anonymizeText('support@contoso.com', {
+            customKeywords: keywords,
+            preserveRoleEmails: false,
+        });
+        expect(out).toBe('user1@testltd.com');
     });
 
     it('is consistent for the same address', () => {
         const out = anonymizeText('x@y.com and x@y.com');
-        const [a, b] = out.match(/user_[0-9a-f]{4}@example\.com/g)!;
-        expect(a).toBe(b);
+        expect(out).toBe('user1@y.com and user1@y.com');
     });
 });
 
 // ─── D. UUIDs ──────────────────────────────────────────────────────────────
 
 describe('UUID anonymization', () => {
-    it('preserves the hyphenated format', () => {
-        const out = anonymizeText('id 550e8400-e29b-41d4-a716-446655440000');
-        expect(out).toMatch(/id [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
-        expect(out).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+    it('allocates sequentially and preserves the hyphenated format', () => {
+        expect(anonymizeText('id 550e8400-e29b-41d4-a716-446655440000')).toBe(
+            'id 00000000-0000-0000-0000-000000000001',
+        );
+    });
+
+    it('reuses one surrogate per distinct id', () => {
+        const out = anonymizeText(
+            '550e8400-e29b-41d4-a716-446655440000 6ba7b810-9dad-11d1-80b4-00c04fd430c8 550e8400-e29b-41d4-a716-446655440000',
+        );
+        expect(out).toBe(
+            '00000000-0000-0000-0000-000000000001 00000000-0000-0000-0000-000000000002 00000000-0000-0000-0000-000000000001',
+        );
     });
 
     it('preserves uppercase casing', () => {
@@ -140,9 +222,14 @@ describe('UUID anonymization', () => {
 // ─── D. MAC addresses ──────────────────────────────────────────────────────
 
 describe('MAC anonymization', () => {
-    it('maps to the documentation MAC prefix and preserves the separator', () => {
-        expect(anonymizeText('3c:22:fb:aa:bb:cc')).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
-        expect(anonymizeText('3C-22-FB-AA-BB-CC')).toMatch(/^00-00-5E-00-53-[0-9A-F]{2}$/);
+    it('starts at 00:00:00:00:00:00 and preserves the separator', () => {
+        expect(anonymizeText('3c:22:fb:aa:bb:cc')).toBe('00:00:00:00:00:00');
+        expect(anonymizeText('3C-22-FB-AA-BB-CC')).toBe('00-00-00-00-00-00');
+    });
+
+    it('increments per distinct device and reuses one surrogate per device', () => {
+        const out = anonymizeText('3c:22:fb:aa:bb:cc de:ad:be:ef:00:01 3c:22:fb:aa:bb:cc');
+        expect(out).toBe('00:00:00:00:00:00 00:00:00:00:00:01 00:00:00:00:00:00');
     });
 });
 
@@ -167,9 +254,18 @@ describe('credit card & SSN masking', () => {
 
 // ─── D. FQDNs ──────────────────────────────────────────────────────────────
 
-describe('FQDN anonymization', () => {
-    it('rewrites internal domain suffixes preserving the host', () => {
-        const out = anonymizeText('host db01.corp.internal');
+describe('domain handling', () => {
+    it('leaves internal FQDNs alone by default', () => {
+        expect(anonymizeText('host db01.corp.internal')).toBe('host db01.corp.internal');
+    });
+
+    it('prefers the keyword dictionary over wholesale domain rewriting', () => {
+        const out = anonymizeText('host db01.corp.internal', { customKeywords: { corp: 'acme' } });
+        expect(out).toBe('host db01.acme.internal');
+    });
+
+    it('rewrites internal suffixes under totalDomainObfuscation', () => {
+        const out = anonymizeText('host db01.corp.internal', { totalDomainObfuscation: true });
         expect(out).toBe('host db01.example.internal');
     });
 });

@@ -1,37 +1,39 @@
-# Sample infrastructure abcfig exercising every anonymization category.
+# Sample infrastructure config exercising every anonymization category.
 # Right-click this tab -> "Anonymize & Duplicate Tab", then save the result
 # into ../after/infra-abcfig.yaml to compare.
 
 network:
-  # C. IPs & subnets (deterministic -> 10.x.x.x / fd00::/8, CIDR preserved)
-  gateway: 10.51.222.216
-  gateway_alias: 10.51.222.216        # same input -> identical surrogate
-  dns: 10.210.147.129
-  subnet: 10.15.216.234/12
-  ipv6: fd00:5c91:7911:8635::7fb4
+  # C. IPs & subnets (sequential -> 10.0.0.1, 10.0.0.2, ... / fd00::1, CIDR preserved)
+  gateway: 10.0.0.3
+  gateway_alias: 10.0.0.3        # same input -> identical surrogate
+  dns: 10.0.0.4
+  subnet: 10.0.0.5/12
+  ipv6: fd00::1
   invalid_left_alone: 999.999.999.999
 
 hosts:
-  # D. Internal FQDNs -> *.example.internal
-  primary: db01.example.internal
-  cache: redis01.example.internal
-  # B. Custom keyword dictionary (abcfigure tabAnonymizer.customKeywords:
-  #    { "ABC": "ABC", "DEF": "DEF" }) -> case-preserving embedded replacement
+  # D. Internal FQDNs: untouched by default; enable tabAnonymizer.totalDomainObfuscation
+  #    to rewrite them to *.example.internal, or map 'corp' via customKeywords
+  primary: db01.corp.internal
+  cache: redis01.corp.local
+  # B. Custom keyword dictionary (configure tabAnonymizer.customKeywords:
+  #    { "CON": "ABC", "BEE": "DEF" }) -> case-preserving embedded replacement
   compute_node: ew1abcdc01          # -> ew1abcdc01
   legacy_node: DEF_machine01        # -> DEF_machine01
 
 people:
-  # D. Emails -> user_6a3d@example.com (deterministic handle)
-  owner: user_f4a5@example.com
-  oncall: user_ea5b@example.com
+  # D. Emails: people -> numbered personas, role mailboxes kept, domain via keywords
+  owner: user.name1@company.com
+  oncall: user.name2@company.com
+  helpdesk: support@company.com
 
 identifiers:
-  # D. UUIDs / GUIDs (format + casing preserved)
-  request_id: 78699931-a011-c296-5246-66cf4239de74
-  device_id: 7374D491-F713-9A36-1BAE-286F5D0A7E94
-  # D. MAC addresses -> fd00:ccd1:8ff6:432a::8426xx (documentation range)
-  nic_mac: 00:00:5e:00:53:48
-  nic_mac_dash: 00-00-5E-00-53-01
+  # D. UUIDs / GUIDs (sequential, format + casing preserved)
+  request_id: 00000000-0000-0000-0000-000000000001
+  device_id: 00000000-0000-0000-0000-000000000002
+  # D. MAC addresses -> sequential from 00:00:00:00:00:00, one per device
+  nic_mac: 00:00:00:00:00:01
+  nic_mac_dash: 00-00-00-00-00-02
 
 pii:
   # D. Credit cards (Luhn-valid masked, last 4 kept) and SSNs
@@ -48,7 +50,9 @@ secrets:
   password = "<redacted>"
   authorization: Bearer <redacted>
   private_key: |
+    -----BEGIN RSA PRIVATE KEY-----
     <redacted>
+    -----END RSA PRIVATE KEY-----
 
 # A documentation URL should survive untouched:
 docs: https://github.com/knowlesy/tab-anonymizer

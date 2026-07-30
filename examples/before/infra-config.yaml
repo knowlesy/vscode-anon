@@ -3,7 +3,7 @@
 # into ../after/infra-config.yaml to compare.
 
 network:
-  # C. IPs & subnets (deterministic -> 10.x.x.x / fd00::/8, CIDR preserved)
+  # C. IPs & subnets (sequential -> 10.0.0.1, 10.0.0.2, ... / fd00::1, CIDR preserved)
   gateway: 192.167.2.1
   gateway_alias: 192.167.2.1        # same input -> identical surrogate
   dns: 8.8.8.8
@@ -12,7 +12,8 @@ network:
   invalid_left_alone: 999.999.999.999
 
 hosts:
-  # D. Internal FQDNs -> *.example.internal
+  # D. Internal FQDNs: untouched by default; enable tabAnonymizer.totalDomainObfuscation
+  #    to rewrite them to *.example.internal, or map 'corp' via customKeywords
   primary: db01.corp.internal
   cache: redis01.corp.local
   # B. Custom keyword dictionary (configure tabAnonymizer.customKeywords:
@@ -21,15 +22,16 @@ hosts:
   legacy_node: BEE_machine01        # -> DEF_machine01
 
 people:
-  # D. Emails -> user_xxxx@example.com (deterministic handle)
+  # D. Emails: people -> numbered personas, role mailboxes kept, domain via keywords
   owner: john.doe@company.com
   oncall: jane.smith@company.com
+  helpdesk: support@company.com
 
 identifiers:
-  # D. UUIDs / GUIDs (format + casing preserved)
+  # D. UUIDs / GUIDs (sequential, format + casing preserved)
   request_id: 550e8400-e29b-41d4-a716-446655440000
   device_id: 550E8400-E29B-41D4-A716-446655440000
-  # D. MAC addresses -> 00:00:5E:00:53:xx (documentation range)
+  # D. MAC addresses -> sequential from 00:00:00:00:00:00, one per device
   nic_mac: 3c:22:fb:aa:bb:cc
   nic_mac_dash: 3C-22-FB-AA-BB-CC
 

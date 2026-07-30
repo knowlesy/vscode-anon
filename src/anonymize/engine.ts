@@ -1,5 +1,4 @@
 import { AnonymizerConfig, DEFAULT_CONFIG } from '../types';
-import { fnv1a, hexDigest } from './hash';
 
 /**
  * The core obfuscation engine.
@@ -7,6 +6,10 @@ import { fnv1a, hexDigest } from './hash';
  * A single `Anonymizer` instance represents one **tab session**: internal caches
  * guarantee Deterministic State Consistency, so an identical token encountered
  * twice in the same document always produces the identical surrogate.
+ *
+ * Surrogates are allocated **sequentially in order of first appearance**
+ * (`10.0.0.1`, `10.0.0.2`, …) rather than hashed, so the output stays readable
+ * and a reader can count distinct entities at a glance.
  *
  * Detectors run in a deliberate priority order (see {@link anonymize}) so that
  * high-level structures (secrets, emails) are consumed before lower-level
@@ -21,6 +24,20 @@ export class Anonymizer {
     private readonly emailCache = new Map<string, string>();
     private readonly uuidCache = new Map<string, string>();
     private readonly macCache = new Map<string, string>();
+    // Local-part → persona surrogate, so the same person keeps one identity
+    // across every domain they appear under.
+    private readonly personaCache = new Map<string, string>();
+
+    // Sequential allocation counters, one per entity class.
+    private personaCounter = 0;
+    private ipCounter = 0;
+    private ip6Counter = 0;
+    private uuidCounter = 0;
+    private macCounter = 0;
+
+    // Lazily-compiled keyword matcher, shared by the keyword and email passes.
+    private keywordRe?: RegExp;
+    private keywordLookup?: Map<string, string>;
 
     constructor(config: Partial<AnonymizerConfig> = {}) {
         this.config = { ...DEFAULT_CONFIG, ...config };
@@ -54,7 +71,7 @@ export class Anonymizer {
         if (this.config.anonymizeSSNs) {
             out = this.replaceSSNs(out);
         }
-        if (this.config.anonymizeFQDNs) {
+        if (this.config.totalDomainObfuscation) {
             out = this.replaceFQDNs(out);
         }
         // Keyword mapping runs last: it deliberately reaches *inside* identifiers,
@@ -70,10 +87,15 @@ export class Anonymizer {
         const REDACTED = '<redacted>';
         let out = text;
 
-        // PEM / SSH private key blocks (multi-line).
+        // PEM / SSH private key blocks (multi-line). The BEGIN/END markers are
+        // kept — they say *what* was removed without leaking any key material —
+        // and only the body is replaced.
         out = out.replace(
-            /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-            REDACTED,
+            /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)([ \t]*)(-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+            (_m, begin: string, body: string, indent: string, end: string) =>
+                body.includes('\n')
+                    ? `${begin}\n${indent}${REDACTED}\n${indent}${end}`
+                    : `${begin}${REDACTED}${end}`,
         );
 
         // Connection URIs carrying embedded credentials.
@@ -161,11 +183,10 @@ export class Anonymizer {
     private surrogateIPv4(ip: string): string {
         const cached = this.ipCache.get(ip);
         if (cached) return cached;
-        // Map into the 10.0.0.0/8 RFC 1918 block, deterministically.
-        const b = fnv1a(ip, 'v4-b') % 256;
-        const c = fnv1a(ip, 'v4-c') % 256;
-        const d = fnv1a(ip, 'v4-d') % 254 + 1; // avoid .0 network / keep readable
-        const surrogate = `10.${b}.${c}.${d}`;
+        // Allocate sequentially inside the 10.0.0.0/8 RFC 1918 block, starting at
+        // 10.0.0.1, so the Nth distinct address in the document is easy to follow.
+        const n = ++this.ipCounter;
+        const surrogate = `10.${(n >> 16) & 0xff}.${(n >> 8) & 0xff}.${n & 0xff}`;
         this.ipCache.set(ip, surrogate);
         return surrogate;
     }
@@ -173,9 +194,8 @@ export class Anonymizer {
     private surrogateIPv6(ip: string): string {
         const cached = this.ip6Cache.get(ip);
         if (cached) return cached;
-        // Map into the fd00::/8 unique-local range with 4 deterministic groups.
-        const groups = [0, 1, 2, 3].map((i) => hexDigest(ip, 4, `v6-${i}`));
-        const surrogate = `fd00:${groups[0]}:${groups[1]}:${groups[2]}::${groups[3]}`;
+        // Sequential allocation inside the fd00::/8 unique-local range.
+        const surrogate = `fd00::${(++this.ip6Counter).toString(16)}`;
         this.ip6Cache.set(ip, surrogate);
         return surrogate;
     }
@@ -188,12 +208,71 @@ export class Anonymizer {
             (match) => {
                 const cached = this.emailCache.get(match);
                 if (cached) return cached;
-                const handle = `user_${hexDigest(match, 4, 'email')}`;
-                const surrogate = `${handle}@example.com`;
+                const at = match.lastIndexOf('@');
+                const local = match.slice(0, at);
+                const domain = match.slice(at + 1);
+                const surrogate = `${this.surrogateLocalPart(local)}@${this.surrogateEmailDomain(domain)}`;
                 this.emailCache.set(match, surrogate);
                 return surrogate;
             },
         );
+    }
+
+    /**
+     * Rewrite the domain of an email address using the same rules that apply to
+     * the rest of the document: the custom keyword dictionary first (so
+     * `contoso.com` → `testltd.com`), then — only under
+     * `totalDomainObfuscation` — the internal-FQDN suffix mapping and an
+     * `example.com` fallback. With the gate off, an unmapped domain is left
+     * alone so the reader can still tell one organisation from another.
+     */
+    private surrogateEmailDomain(domain: string): string {
+        const mapped = this.applyKeywordMap(domain);
+        if (mapped !== domain) return mapped;
+
+        if (this.config.totalDomainObfuscation) {
+            // A bare suffix (`user@corp.internal`) has no host label for the
+            // document-wide FQDN pass to match, so handle it directly.
+            for (const suffix of this.config.internalDomainSuffixes) {
+                if (suffix && domain.toLowerCase() === suffix.toLowerCase()) {
+                    return this.config.replacementDomainSuffix;
+                }
+            }
+            const viaSuffix = this.replaceFQDNs(domain);
+            if (viaSuffix !== domain) return viaSuffix;
+            return 'example.com';
+        }
+        return domain;
+    }
+
+    /**
+     * Rewrite the local-part of an email address.
+     *
+     * Role / shared mailboxes (`support`, `info`, …) carry no personal data, so
+     * they survive intact — `support@contoso.com` → `support@testltd.com`.
+     * Everything else is treated as a person and replaced by a numbered persona
+     * that preserves the original shape: `john.doe` → `user.name1`,
+     * `jdoe` → `user1`. The same local-part always yields the same persona.
+     */
+    private surrogateLocalPart(local: string): string {
+        if (this.config.preserveRoleEmails && this.isRoleAccount(local)) return local;
+
+        const key = local.toLowerCase();
+        const cached = this.personaCache.get(key);
+        if (cached) return cached;
+
+        const sep = /[._+-]/.exec(local)?.[0];
+        const persona = sep ? `user${sep}name${++this.personaCounter}` : `user${++this.personaCounter}`;
+        const result = local === local.toUpperCase() && /[A-Z]/.test(local)
+            ? persona.toUpperCase()
+            : persona;
+        this.personaCache.set(key, result);
+        return result;
+    }
+
+    private isRoleAccount(local: string): boolean {
+        const normalized = local.toLowerCase();
+        return this.config.roleEmailAccounts.some((role) => role.toLowerCase() === normalized);
     }
 
     // ─── D. UUIDs / GUIDs ─────────────────────────────────────────────────────
@@ -204,7 +283,8 @@ export class Anonymizer {
             (match) => {
                 const cached = this.uuidCache.get(match);
                 if (cached) return cached;
-                const hex = hexDigest(match, 32, 'uuid');
+                // Sequential: 00000000-0000-0000-0000-000000000001, …
+                const hex = (++this.uuidCounter).toString(16).padStart(32, '0');
                 const surrogate = [
                     hex.slice(0, 8),
                     hex.slice(8, 12),
@@ -229,9 +309,13 @@ export class Anonymizer {
                 const cached = this.macCache.get(match);
                 if (cached) return cached;
                 const sep = match.includes('-') ? '-' : ':';
-                // RFC 7042 documentation MAC range 00:00:5E:00:53:xx.
-                const last = (fnv1a(match, 'mac') % 256).toString(16).padStart(2, '0');
-                let surrogate = ['00', '00', '5e', '00', '53', last].join(sep);
+                // Sequential from 00:00:00:00:00:00 — the Nth distinct device in
+                // the document gets the Nth address, and repeats reuse theirs.
+                const n = this.macCounter++;
+                const octets = [40, 32, 24, 16, 8, 0].map((shift) =>
+                    (Math.floor(n / 2 ** shift) % 256).toString(16).padStart(2, '0'),
+                );
+                let surrogate = octets.join(sep);
                 if (match === match.toUpperCase()) surrogate = surrogate.toUpperCase();
                 this.macCache.set(match, surrogate);
                 return surrogate;
@@ -245,6 +329,9 @@ export class Anonymizer {
         return text.replace(/\b(?:\d[ -]?){13,19}\b/g, (match) => {
             const digits = match.replace(/[ -]/g, '');
             if (digits.length < 13 || digits.length > 19) return match;
+            // Repeated-digit runs (notably the all-zero surrogates emitted by the
+            // UUID and MAC passes) pass Luhn trivially but are never real cards.
+            if (/^(\d)\1*$/.test(digits)) return match;
             if (!this.passesLuhn(digits)) return match;
             // Mask everything but the final four digits, preserving separators.
             let seen = 0;
@@ -293,28 +380,46 @@ export class Anonymizer {
     // ─── B. Custom dictionary / keyword mapping ───────────────────────────────
 
     private replaceKeywords(text: string): string {
-        const keys = Object.keys(this.config.customKeywords);
-        if (keys.length === 0) return text;
-
-        // Longest keys first so overlapping keys resolve greedily.
-        const sorted = keys.sort((a, b) => b.length - a.length);
-        const escaped = sorted.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        const re = new RegExp(escaped.join('|'), 'gi');
-
-        const lookup = new Map<string, string>();
-        for (const k of keys) lookup.set(k.toLowerCase(), this.config.customKeywords[k]);
+        if (!this.compileKeywords()) return text;
 
         // Only replace within identifier-style tokens: whitespace-free runs that
         // contain at least one digit, underscore, or hyphen. This prevents keywords
         // like "CON" from matching inside natural language words ("config", "connect").
         return text.replace(/[^\s"'`]+/g, (token) => {
             if (!/[\d_-]/.test(token)) return token;
-            return token.replace(re, (match) => {
-                const target = lookup.get(match.toLowerCase());
-                if (target === undefined) return match;
-                return this.applyCasePattern(match, target);
-            });
+            return this.applyKeywordMap(token);
         });
+    }
+
+    /**
+     * Apply the keyword dictionary to an arbitrary string, without the
+     * identifier-token gating used by the document-wide pass. Used for email
+     * domains, where the whole token is already known to be sensitive.
+     */
+    private applyKeywordMap(value: string): string {
+        if (!this.compileKeywords()) return value;
+        return value.replace(this.keywordRe!, (match) => {
+            const target = this.keywordLookup!.get(match.toLowerCase());
+            if (target === undefined) return match;
+            return this.applyCasePattern(match, target);
+        });
+    }
+
+    /** Build (once) the keyword matcher; returns false when no keywords are configured. */
+    private compileKeywords(): boolean {
+        if (this.keywordRe) return true;
+
+        const keys = Object.keys(this.config.customKeywords);
+        if (keys.length === 0) return false;
+
+        // Longest keys first so overlapping keys resolve greedily.
+        const sorted = [...keys].sort((a, b) => b.length - a.length);
+        const escaped = sorted.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        this.keywordRe = new RegExp(escaped.join('|'), 'gi');
+
+        this.keywordLookup = new Map<string, string>();
+        for (const k of keys) this.keywordLookup.set(k.toLowerCase(), this.config.customKeywords[k]);
+        return true;
     }
 
     /**

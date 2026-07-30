@@ -27,4 +27,11 @@ The custom-keyword lines (`ew1condc01`, `BEE_machine01`) only transform when
 }
 ```
 
-Everything else (secrets, IPs, emails, UUIDs, MACs, cards, SSNs, FQDNs) is on by default.
+Everything else (secrets, IPs, emails, UUIDs, MACs, cards, SSNs) is on by default.
+
+Domains are left alone unless a keyword matches them. To see the internal FQDNs
+rewritten to `*.example.internal`, also set:
+
+```jsonc
+{ "tabAnonymizer.totalDomainObfuscation": true }
+```

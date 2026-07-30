@@ -20,8 +20,16 @@ export interface AnonymizerConfig {
     anonymizeCreditCards: boolean;
     /** Mask US Social Security Numbers with a test placeholder. */
     anonymizeSSNs: boolean;
-    /** Replace internal FQDN suffixes with a safe test domain. */
-    anonymizeFQDNs: boolean;
+    /**
+     * Rewrite whole domains — internal FQDN suffixes to `replacementDomainSuffix`,
+     * and unrecognised email domains to `example.com`. Off by default: the custom
+     * keyword dictionary normally gives better, more traceable results.
+     */
+    totalDomainObfuscation: boolean;
+    /** Keep role / shared mailbox local-parts (support, info, …) intact. */
+    preserveRoleEmails: boolean;
+    /** Local-parts treated as role / shared mailboxes rather than people. */
+    roleEmailAccounts: string[];
     /** Internal domain suffixes considered sensitive (e.g. `corp.internal`). */
     internalDomainSuffixes: string[];
     /** Test domain used to replace matched internal FQDN suffixes. */
@@ -37,7 +45,15 @@ export const DEFAULT_CONFIG: AnonymizerConfig = {
     anonymizeMACs: true,
     anonymizeCreditCards: true,
     anonymizeSSNs: true,
-    anonymizeFQDNs: true,
+    totalDomainObfuscation: false,
+    preserveRoleEmails: true,
+    roleEmailAccounts: [
+        'abuse', 'admin', 'administrator', 'alerts', 'billing', 'contact', 'devops',
+        'donotreply', 'do-not-reply', 'enquiries', 'help', 'helpdesk', 'hello', 'hr',
+        'info', 'it', 'jobs', 'legal', 'mail', 'marketing', 'noc', 'noreply', 'no-reply',
+        'notifications', 'office', 'orders', 'postmaster', 'press', 'root', 'sales',
+        'security', 'service', 'support', 'sysadmin', 'team', 'webmaster',
+    ],
     internalDomainSuffixes: ['corp.internal', 'corp.local'],
     replacementDomainSuffix: 'example.internal',
 };

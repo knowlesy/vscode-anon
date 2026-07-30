@@ -16,7 +16,9 @@ export function readConfig(resource?: vscode.Uri): AnonymizerConfig {
         anonymizeMACs: cfg.get('anonymizeMACs', DEFAULT_CONFIG.anonymizeMACs),
         anonymizeCreditCards: cfg.get('anonymizeCreditCards', DEFAULT_CONFIG.anonymizeCreditCards),
         anonymizeSSNs: cfg.get('anonymizeSSNs', DEFAULT_CONFIG.anonymizeSSNs),
-        anonymizeFQDNs: cfg.get('anonymizeFQDNs', DEFAULT_CONFIG.anonymizeFQDNs),
+        totalDomainObfuscation: cfg.get('totalDomainObfuscation', DEFAULT_CONFIG.totalDomainObfuscation),
+        preserveRoleEmails: cfg.get('preserveRoleEmails', DEFAULT_CONFIG.preserveRoleEmails),
+        roleEmailAccounts: cfg.get('roleEmailAccounts', DEFAULT_CONFIG.roleEmailAccounts),
         internalDomainSuffixes: cfg.get('internalDomainSuffixes', DEFAULT_CONFIG.internalDomainSuffixes),
         replacementDomainSuffix: cfg.get('replacementDomainSuffix', DEFAULT_CONFIG.replacementDomainSuffix),
     };

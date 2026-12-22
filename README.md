@@ -20,7 +20,7 @@
 - **Never Touches Your Source**: The sanitized copy opens in a fresh, unsaved buffer that matches the source language mode and syntax highlighting. The original file on disk is never modified.
 - **Deterministic & Consistent**: Identical tokens map to identical surrogates within a session, so `192.167.2.1` becomes the *same* safe IP every time it appears — network paths and identifiers stay readable.
 - **Sequential, Countable Surrogates**: IPs, MACs, UUIDs and people are numbered in order of first appearance (`10.0.0.1`, `10.0.0.2`; `00:00:00:00:00:00`, `…:01`; `user.name1`, `user.name2`), so you can see at a glance how many distinct entities a document contains — and repeats reuse their number.
-- **Secret & Key Redaction**: JWTs, Bearer tokens, AWS keys (`AKIA…`), GitHub PATs (`ghp_…`) and credential-bearing database URIs are replaced with `<redacted>`. PEM / SSH private keys keep their `BEGIN`/`END` markers — you still see *what* was removed — with only the key material redacted.
+- **Secret & Key Redaction**: JWTs, Bearer tokens, AWS keys (`AKIA…`), GitHub PATs (`ghp_…`), `user:pass@` URIs, database URIs, and values assigned to names ending in `password`, `secret`, `token` or `…_key` (`DB_PASSWORD=…`) are replaced with `<redacted>`. PEM / SSH private keys keep their `BEGIN`/`END` markers — you still see *what* was removed — with only the key material redacted.
 - **Structured Anonymization**: IPv4 / IPv6 / CIDR → RFC 1918 & unique-local ranges, plus UUIDs, MAC addresses, Luhn-valid credit cards and SSNs.
 - **Smart Emails**: Role mailboxes survive (`support@contoso.com` → `support@testltd.com`) while people become personas (`john.doe@contoso.com` → `user.name1@testltd.com`). Domains follow your keyword dictionary rather than being flattened to `example.com`.
 - **Custom Keyword Dictionary**: Configurable, case-preserving replacements applied inside larger identifiers (`ew1condc01` → `ew1abcdc01`).
@@ -111,6 +111,15 @@ Role / shared mailboxes (`support`, `info`, `noreply`, …) are preserved becaus
 carry no personal data; adjust the list with `tabAnonymizer.roleEmailAccounts`, or turn
 the behaviour off with `tabAnonymizer.preserveRoleEmails`. A person keeps the same
 persona number everywhere they appear, including across different domains.
+
+## Limits
+
+Detection is pattern-based, so it can miss things. **Read the copy before you share it.** In particular, it does not look for:
+
+- passwords in XML elements or attributes, or after a name that goes on past the keyword (`PASSWORD_PROD=…`)
+- unquoted passwords that contain spaces or `;` (only the first part is redacted)
+- names of people, companies or hosts, unless you add them to `tabAnonymizer.customKeywords`
+- the file name, which is kept in the new tab's title (`anon_<name>`)
 
 ## Requirements
 

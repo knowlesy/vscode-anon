@@ -42,6 +42,93 @@ describe('assignment-style secrets', () => {
     });
 });
 
+describe('names that go on after the keyword', () => {
+    it.each([
+        ['PASSWORD_PROD=fake1234', `PASSWORD_PROD=${R}`],
+        ['token-staging: fake1234', `token-staging: ${R}`],
+        ['SECRET_KEY_BASE="fake 1234"', `SECRET_KEY_BASE="${R}"`],
+        ['"api_key_eu_west": "fake1234"', `"api_key_eu_west": "${R}"`],
+        ['PASSWORD2=fake1234', `PASSWORD2=${R}`],
+        ['passphrase: fake1234', `passphrase: ${R}`],
+    ])('redacts %s', (input, expected) => {
+        expect(anonymizeText(input)).toBe(expected);
+    });
+
+    it.each([
+        'token_count: 5000', 'PASSWORD_MIN_LENGTH=1200', 'TOKEN_URL=https://host.test/a', 'secret_name: my-app-tls',
+        'password_policy = strict', 'token_type: Bearer', 'token_budget: 20000', 'access_key_id_column: user_ref',
+        'password_file_prod=/run/x', 'tokens_per_minute: 5000',
+    ])('leaves settings about a secret alone: %s', (input) => {
+        expect(anonymizeText(input)).toBe(input);
+    });
+});
+
+describe('XML and name/value pairs', () => {
+    it.each([
+        ['<password>fake1234</password>', `<password>${R}</password>`],
+        ['<db:adminPassword enc="n">fake > 1234</db:adminPassword>', `<db:adminPassword enc="n">${R}</db:adminPassword>`],
+        ['<token><![CDATA[fake<1234]]></token>', `<token>${R}</token>`],
+        ['<entry key="db.password">fake1234</entry>', `<entry key="db.password">${R}</entry>`],
+        ['<add key="DbPassword" value="fake1234" />', `<add key="DbPassword" value="${R}" />`],
+        ['- name: DB_PASSWORD\n  value: fake1234', `- name: DB_PASSWORD\n  value: ${R}`],
+        ['{"name": "API_TOKEN_EU", "value": "fake1234"}', `{"name": "API_TOKEN_EU", "value": "${R}"}`],
+    ])('redacts %s', (input, expected) => {
+        expect(anonymizeText(input)).toBe(expected);
+    });
+
+    it.each([
+        '<passwordPolicy>strict</passwordPolicy>', '<token>\n  <type>x</type>\n</token>', '<label>Password</label>',
+        '<add key="TokenCount" value="5000" />', '- name: DB_PASSWORD\n  valueFrom: vault', '- name: DB_HOST\n  value: main',
+    ])('leaves %s alone', (input) => {
+        expect(anonymizeText(input)).toBe(input);
+    });
+});
+
+describe('provider key formats', () => {
+    // Built from parts, so that secret scanners don't take them for real keys.
+    const fill = (length: number, from = 'aB3dE5gH7jK9mN2pQ4') =>
+        Array.from({ length }, (_, i) => from[(i * 7 + 3) % from.length]).join('');
+    const hex = (length: number) => fill(length, '0a1b2c3d4e5f6789');
+    const key = (...parts: string[]) => parts.join('');
+
+    it.each([
+        ['Stripe secret', key('sk', '_live_', fill(24))],
+        ['Stripe restricted', key('rk', '_test_', fill(24))],
+        ['Stripe webhook', key('whsec', '_', fill(32))],
+        ['GitLab personal', key('glpat', '-', fill(20))],
+        ['GitLab routable', key('glpat', '-', fill(27), '.01.0a1b2c3d4')],
+        ['GitLab runner', key('glrt', '-t1_', fill(20))],
+        ['GitLab registration', key('GR1348941', fill(20))],
+        ['Google API', key('AIza', fill(35))],
+        ['Google OAuth', key('GOCSPX', '-', fill(28))],
+        ['SendGrid', key('SG', '.', fill(22), '.', fill(43))],
+        ['Shopify', key('shpat', '_', hex(32))],
+        ['Hugging Face', key('hf', '_', fill(34, 'abcdefghijkmnop'))],
+        ['Databricks', key('dapi', hex(32))],
+        ['Vault', key('hvs', '.', fill(30))],
+        ['Terraform Cloud', key(fill(14), '.atlasv1.', fill(64))],
+        ['Twilio', key('SK', hex(32))],
+        ['Azure client secret', key('abc8', 'Q~', fill(33))],
+        ['Telegram bot', key('918273645', ':AA', fill(33))],
+    ])('redacts a %s key', (_name, secret) => {
+        expect(anonymizeText(`use ${secret} here`)).toBe(`use ${R} here`);
+        expect(anonymizeText(`x_${secret}, y`)).toBe(`x_${R}, y`);
+    });
+
+    it('redacts a Telegram key in a URL', () => {
+        expect(anonymizeText(key('https://api.telegram.org/bot918273645', ':AA', fill(33), '/getMe'))).toBe(
+            `https://api.telegram.org/bot${R}/getMe`,
+        );
+    });
+
+    it.each([
+        'glorious-new-feature-branch-name', 'sk_buff', 'sk_live_mode', 'task-force-one', 'SKIP', 'SG.example.com',
+        'hf_hub_download', '12:34:56', 'npm_config_registry',
+    ])('leaves %s alone', (input) => {
+        expect(anonymizeText(input)).toBe(input);
+    });
+});
+
 describe('credentials in URIs and headers', () => {
     it.each([
         'rediss://:fake1234@cache:6380/0',
@@ -162,6 +249,9 @@ describe('large input', () => {
         ['dotted run', 'a.'.repeat(40_000)],
         ['hex run', 'abcdef01'.repeat(40_000)],
         ['colon run', 'ab:'.repeat(100_000)],
+        ['secret names', 'token_a_b_c_d_'.repeat(20_000)],
+        ['open tags', '<password '.repeat(20_000)],
+        ['names without values', 'name: password '.repeat(20_000)],
         ['log lines', '2026-07-30 18:12:00 host 192.0.2.1 bob@contoso.com token=fake1234\n'.repeat(5_000)],
     ])('handles a large %s quickly', (_name, text) => {
         const start = performance.now();

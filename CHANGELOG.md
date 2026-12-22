@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 These could be left readable in the copy by 1.1.0 and earlier. Check anything you shared.
 - Values of prefixed names: `DB_PASSWORD=`, `dbPassword:`, `API_TOKEN=`, `SECRET_KEY=`, `aws_secret_access_key=`.
+- Names that go on after the keyword (`PASSWORD_PROD=`, `SECRET_KEY_BASE=`, `PASSWORD2=`), and `passphrase`. Settings such as `TOKEN_URL=` and `token_count:` are kept.
+- Passwords in XML (`<password>…</password>`) and in name/value pairs (`name: DB_PASSWORD` then `value: …`).
+- Keys from Stripe, GitLab, Google, SendGrid, Shopify, Hugging Face, Databricks, Vault, Terraform Cloud, Twilio, Azure and Telegram.
 - The rest of a quoted password after a space, comma, semicolon or other quote mark, and quoted passwords under four characters.
 - `user:pass@` in URIs other than http and the listed databases (`rediss://`, `ftp://`, `sqlserver://`), or with an empty user name.
 - `bearer` tokens in lower case, `Authorization: Basic` credentials, temporary AWS key IDs (`ASIA…`), PGP private keys, and private keys whose `END` line is missing.

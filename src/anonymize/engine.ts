@@ -2,6 +2,37 @@ import { isIPv6 } from 'net';
 import { AnonymizerConfig, DEFAULT_CONFIG } from '../types';
 
 /**
+ * A name that holds a secret. More words can follow (`PASSWORD_PROD`, `SECRET_KEY_BASE`),
+ * unless one of them says the value is only a setting (`TOKEN_URL`, `password_min_length`).
+ */
+const SECRET_NAME = (() => {
+    const word = '(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|secret|private|account)[_-]?key)';
+    const setting =
+        '(?:name|ids?|ur[il]|path|file|dir|count|len|length|limit|max|min|policy|type|ttl|expiry|expires|expiration' +
+        '|age|ref|field|column|label|prompt|required|enabled|disabled|version|size|endpoint|issuer|algorithm|format' +
+        '|rotation|days|hours|minutes|seconds|budget|usage|window|provider|status|scopes?)';
+    return `${word}\\d{0,3}(?:[_-](?!${setting}(?![A-Za-z0-9]))[A-Za-z0-9]{1,30}){0,6}`;
+})();
+
+/** Keys that can be told by their shape. Formats are from the gitleaks rules and the providers' docs. */
+const PROVIDER_KEYS = [
+    /(?:sk|rk)_(?:test|live|prod)_[A-Za-z0-9]{10,}/, // Stripe
+    /whsec_[A-Za-z0-9+/=]{20,}/, // Stripe webhook
+    /(?:glpat|gloas|gldt|glrtr?|glcbt|glptt|glft|glimt|glagent|glsoat|glffct)-[\w-]{20,}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7,})?/, // GitLab
+    /GR1348941[\w-]{20,}/, // GitLab runner registration
+    /AIza[\w-]{35}/, // Google API key
+    /GOCSPX-[\w-]{20,}/, // Google OAuth client secret
+    /SG\.[\w-]{16,}\.[\w-]{16,}/, // SendGrid
+    /shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/, // Shopify
+    /hf_[A-Za-z]{34}/, // Hugging Face
+    /dapi[a-f0-9]{32}(?:-\d)?/, // Databricks
+    /hv[bsr]\.[\w-]{24,}/, // HashiCorp Vault
+    /[A-Za-z0-9]{14}\.atlasv1\.[\w=-]{60,}/, // Terraform Cloud
+    /SK[a-fA-F0-9]{32}(?![A-Za-z0-9])/, // Twilio
+    /[\w~.]{3}\dQ~[\w~.-]{31,34}/, // Azure client secret
+].map((p) => new RegExp(`(?<![A-Za-z0-9])(?:${p.source})`, 'g'));
+
+/**
  * The core obfuscation engine.
  *
  * A single `Anonymizer` instance represents one **tab session**: internal caches
@@ -128,6 +159,9 @@ export class Anonymizer {
         out = out.replace(/(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}\b/g, REDACTED); // Slack token
         out = out.replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9]{20,}\b/g, REDACTED); // Generic "sk-" style secret
 
+        for (const pattern of PROVIDER_KEYS) out = out.replace(pattern, REDACTED);
+        out = out.replace(/(?<![A-Za-z0-9])(bot)?\d{5,16}:A[\w-]{34}(?![\w-])/g, `$1${REDACTED}`); // Telegram bot
+
         // Bearer tokens: keep the scheme, redact the credential.
         out = out.replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/g, `Bearer ${REDACTED}`);
 
@@ -136,11 +170,24 @@ export class Anonymizer {
         out = out.replace(/\b(bearer)\s+(?=[A-Za-z\-._~+/]*\d)[A-Za-z0-9\-._~+/]+=*/gi, `$1 ${REDACTED}`);
         out = out.replace(/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]+=*/gi, `$1${REDACTED}`);
 
+        // XML: `<password>…</password>` and `<entry key="db.password">…</entry>`.
+        out = out.replace(
+            new RegExp(
+                `(<(?:[\\w.:-]{0,60}${SECRET_NAME}(?:\\s[^<>]{0,300})?` +
+                    `|[\\w.:-]{1,60}\\s[^<>]{0,300}?\\b(?:key|name)\\s*=\\s*["'][^"'<>]{0,80}${SECRET_NAME}["'][^<>]{0,300})>)` +
+                    `(?!\\s*<\\/?\\w)(?:<!\\[CDATA\\[[^\\r\\n]{1,1000}?\\]\\]>|[^<]+)(?=<\\/)`,
+                'gi',
+            ),
+            `$1${REDACTED}`,
+        );
+
         // Assignment-style secrets: keep the key, redact the value. There is no
         // boundary before the key, so `DB_PASSWORD` and `dbPassword` match too. A
         // quoted value is redacted up to its closing quote. An unquoted one ends at
-        // whitespace, `;`, or a comma that starts the next field.
-        const key = /((?:password|passwd|pwd|secret|token|(?:api|access|secret|private|account)[_-]?key)\\?["']?\s*[:=]\s*)/.source;
+        // whitespace, `;`, or a comma that starts the next field. The name and the
+        // value can also be separate fields: `name: DB_PASSWORD, value: …`.
+        const key = `(${SECRET_NAME}\\\\?["']?\\s*[:=]\\s*` +
+            `|\\b(?:key|name)["']?\\s*[:=]\\s*["']?[\\w.:/-]{0,60}?${SECRET_NAME}["']?[\\s,]+["']?value["']?\\s*[:=]\\s*)`;
         const quoted = /"(?:[^"\\\r\n]|\\.)+"|'(?:[^'\\\r\n]|\\.)+'/.source;
         const bare = /(\\?["']?)(?:[^\s"'<>,;\\]|\\(?!["'])|,(?=[^\s"'])(?![\w.-]+\s*[:=])){4,}/.source;
         out = out.replace(new RegExp(`${key}(?:(${quoted})|${bare})`, 'gi'), (_m, k: string, q?: string, open?: string) =>

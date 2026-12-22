@@ -26,6 +26,9 @@ These could be left readable in the copy by 1.1.0 and earlier. Check anything yo
 - Choosing a tab that isn't text shows an error instead of anonymizing a different file.
 - Very long dotted lines no longer freeze the extension.
 
+### Changed
+- New icon.
+
 ## [1.1.0] - 2026-07-30
 
 ### Added

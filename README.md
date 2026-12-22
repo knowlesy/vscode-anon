@@ -1,7 +1,7 @@
 # Tab Anonymizer
 
 <p align="center">
-  <img src="icon.jpg" width="128" alt="Tab Anonymizer Logo">
+  <img src="icon.png" width="128" alt="Tab Anonymizer Logo">
 </p>
 
 <p align="center">

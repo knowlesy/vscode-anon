@@ -2,7 +2,7 @@
   "name": "tab-anonymizer",
   "displayName": "Tab Anonymizer",
   "description": "Right-click any editor tab to create an unsaved, deterministically anonymized duplicate — secrets, IPs, emails and identifiers obfuscated.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "knowlesy",
   "engines": {
     "vscode": "^1.85.0"
@@ -21,7 +21,7 @@
     "type": "git",
     "url": "https://github.com/knowlesy/vscode-anon"
   },
-  "icon": "icon.jpg",
+  "icon": "icon.png",
   "main": "./dist/extension.js",
   "activationEvents": [],
   "contributes": {
@@ -145,7 +145,7 @@
         "tabAnonymizer.totalDomainObfuscation": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Rewrite whole domains: internal FQDN suffixes become `replacementDomainSuffix` (`db01.corp.internal` \u2192 `db01.example.internal`) and unrecognised email domains become `example.com`. Off by default \u2014 the custom keyword dictionary usually gives more traceable output."
+          "markdownDescription": "Rewrite whole domains: internal FQDN suffixes become `replacementDomainSuffix` (`db01.corp.internal` → `db01.example.internal`) and unrecognised email domains become `example.com`. Off by default — the custom keyword dictionary usually gives more traceable output."
         },
         "tabAnonymizer.internalDomainSuffixes": {
           "type": "array",

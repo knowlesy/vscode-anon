@@ -5,6 +5,33 @@ All notable changes to the "tab-anonymizer" extension will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-22
+
+### Security
+These could be left readable in the copy by 1.1.0 and earlier. Check anything you shared.
+- Values of prefixed names: `DB_PASSWORD=`, `dbPassword:`, `API_TOKEN=`, `SECRET_KEY=`, `aws_secret_access_key=`.
+- Names that go on after the keyword (`PASSWORD_PROD=`, `SECRET_KEY_BASE=`, `PASSWORD2=`), and `passphrase`. Settings such as `TOKEN_URL=` and `token_count:` are kept.
+- Passwords in XML (`<password>…</password>`) and in name/value pairs (`name: DB_PASSWORD` then `value: …`).
+- Keys from Stripe, GitLab, Google, SendGrid, Shopify, Hugging Face, Databricks, Vault, Terraform Cloud, Twilio, Azure and Telegram.
+- The rest of a quoted password after a space, comma, semicolon or other quote mark, and quoted passwords under four characters.
+- `user:pass@` in URIs other than http and the listed databases (`rediss://`, `ftp://`, `sqlserver://`), or with an empty user name.
+- `bearer` tokens in lower case, `Authorization: Basic` credentials, temporary AWS key IDs (`ASIA…`), PGP private keys, and private keys whose `END` line is missing.
+- IPv6 addresses with one group before `::` (`fe80::1`) and `::1`.
+- IPs, UUIDs, MACs, cards, SSNs and keys joined to other text with an underscore (`host_192.168.1.5`).
+- Card numbers followed by an expiry date or CVV, or preceded by another number.
+- Accented letters at the start of an email address.
+- Custom keywords in dotted names without a digit or hyphen (`portal.contoso.com`).
+
+### Fixed
+- Times such as `18:12:00` are no longer turned into IPv6 addresses.
+- Running the command twice on one file replaces the earlier copy instead of adding to it.
+- File names containing `#`, `?` or `%` keep their full name.
+- Choosing a tab that isn't text shows an error instead of anonymizing a different file.
+- Very long dotted lines no longer freeze the extension.
+
+### Changed
+- New icon.
+
 ## [1.1.0] - 2026-07-30
 
 ### Added

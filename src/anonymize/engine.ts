@@ -1,4 +1,36 @@
+import { isIPv6 } from 'net';
 import { AnonymizerConfig, DEFAULT_CONFIG } from '../types';
+
+/**
+ * A name that holds a secret. More words can follow (`PASSWORD_PROD`, `SECRET_KEY_BASE`),
+ * unless one of them says the value is only a setting (`TOKEN_URL`, `password_min_length`).
+ */
+const SECRET_NAME = (() => {
+    const word = '(?:password|passwd|pwd|passphrase|secret|token|(?:api|access|secret|private|account)[_-]?key)';
+    const setting =
+        '(?:name|ids?|ur[il]|path|file|dir|count|len|length|limit|max|min|policy|type|ttl|expiry|expires|expiration' +
+        '|age|ref|field|column|label|prompt|required|enabled|disabled|version|size|endpoint|issuer|algorithm|format' +
+        '|rotation|days|hours|minutes|seconds|budget|usage|window|provider|status|scopes?)';
+    return `${word}\\d{0,3}(?:[_-](?!${setting}(?![A-Za-z0-9]))[A-Za-z0-9]{1,30}){0,6}`;
+})();
+
+/** Keys that can be told by their shape. Formats are from the gitleaks rules and the providers' docs. */
+const PROVIDER_KEYS = [
+    /(?:sk|rk)_(?:test|live|prod)_[A-Za-z0-9]{10,}/, // Stripe
+    /whsec_[A-Za-z0-9+/=]{20,}/, // Stripe webhook
+    /(?:glpat|gloas|gldt|glrtr?|glcbt|glptt|glft|glimt|glagent|glsoat|glffct)-[\w-]{20,}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7,})?/, // GitLab
+    /GR1348941[\w-]{20,}/, // GitLab runner registration
+    /AIza[\w-]{35}/, // Google API key
+    /GOCSPX-[\w-]{20,}/, // Google OAuth client secret
+    /SG\.[\w-]{16,}\.[\w-]{16,}/, // SendGrid
+    /shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/, // Shopify
+    /hf_[A-Za-z]{34}/, // Hugging Face
+    /dapi[a-f0-9]{32}(?:-\d)?/, // Databricks
+    /hv[bsr]\.[\w-]{24,}/, // HashiCorp Vault
+    /[A-Za-z0-9]{14}\.atlasv1\.[\w=-]{60,}/, // Terraform Cloud
+    /SK[a-fA-F0-9]{32}(?![A-Za-z0-9])/, // Twilio
+    /[\w~.]{3}\dQ~[\w~.-]{31,34}/, // Azure client secret
+].map((p) => new RegExp(`(?<![A-Za-z0-9])(?:${p.source})`, 'g'));
 
 /**
  * The core obfuscation engine.
@@ -91,36 +123,75 @@ export class Anonymizer {
         // kept — they say *what* was removed without leaking any key material —
         // and only the body is replaced.
         out = out.replace(
-            /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)([ \t]*)(-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+            /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)([\s\S]*?)([ \t]*)(-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)/g,
             (_m, begin: string, body: string, indent: string, end: string) =>
                 body.includes('\n')
                     ? `${begin}\n${indent}${REDACTED}\n${indent}${end}`
                     : `${begin}${REDACTED}${end}`,
         );
 
-        // Connection URIs carrying embedded credentials.
+        // A key block whose END marker is missing (a truncated paste): redact the
+        // base64 lines that follow BEGIN.
         out = out.replace(
-            /\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqps?|https?):\/\/[^\s"'<>`)]+/gi,
-            (match) => (this.looksLikeCredentialUri(match) ? REDACTED : match),
+            /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----\r?\n[ \t]*)[A-Za-z0-9+/=]+[ \t]*(?:\r?\n[ \t]*[A-Za-z0-9+/=]+[ \t]*(?=\r?\n|$))*(?=\r?\n|$)/g,
+            `$1${REDACTED}`,
+        );
+
+        // Any URI with `user:pass@`. Ordinary links have no such part, so they stay.
+        out = out.replace(
+            /\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/@:"'<>`]*:[^\s/"'<>`]*@[^\s"'<>`)]*/gi,
+            REDACTED,
+        );
+
+        // Data-store URIs are redacted outright, credentials or not.
+        out = out.replace(
+            /\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|rediss?|amqps?):\/\/[^\s"'<>`)]+/gi,
+            REDACTED,
         );
 
         // JSON Web Tokens.
-        out = out.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED);
+        out = out.replace(/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, REDACTED);
 
         // Cloud / provider key formats.
-        out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, REDACTED); // AWS access key id
-        out = out.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b/g, REDACTED); // GitHub PAT
-        out = out.replace(/\bgithub_pat_[A-Za-z0-9_]{22,}\b/g, REDACTED); // GitHub fine-grained PAT
-        out = out.replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, REDACTED); // Slack token
-        out = out.replace(/\bsk-[A-Za-z0-9]{20,}\b/g, REDACTED); // Generic "sk-" style secret
+        out = out.replace(/(?<![A-Za-z0-9])A[KS]IA[0-9A-Z]{16}(?![A-Za-z0-9])/g, REDACTED); // AWS access key id
+        out = out.replace(/(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g, REDACTED); // GitHub PAT
+        out = out.replace(/(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}\b/g, REDACTED); // GitHub fine-grained PAT
+        out = out.replace(/(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}\b/g, REDACTED); // Slack token
+        out = out.replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9]{20,}\b/g, REDACTED); // Generic "sk-" style secret
+
+        for (const pattern of PROVIDER_KEYS) out = out.replace(pattern, REDACTED);
+        out = out.replace(/(?<![A-Za-z0-9])(bot)?\d{5,16}:A[\w-]{34}(?![\w-])/g, `$1${REDACTED}`); // Telegram bot
 
         // Bearer tokens: keep the scheme, redact the credential.
         out = out.replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/g, `Bearer ${REDACTED}`);
 
-        // Assignment-style secrets: keep the key, redact the value.
+        // The scheme is case-insensitive. Any other casing needs a digit in the
+        // token, so prose such as "the bearer of" is left alone.
+        out = out.replace(/\b(bearer)\s+(?=[A-Za-z\-._~+/]*\d)[A-Za-z0-9\-._~+/]+=*/gi, `$1 ${REDACTED}`);
+        out = out.replace(/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]+=*/gi, `$1${REDACTED}`);
+
+        // XML: `<password>…</password>` and `<entry key="db.password">…</entry>`.
         out = out.replace(
-            /\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|token)(["']?\s*[:=]\s*["']?)([^\s"'<>,;]{4,})/gi,
-            (_m, key: string, sep: string, _value: string) => `${key}${sep}${REDACTED}`,
+            new RegExp(
+                `(<(?:[\\w.:-]{0,60}${SECRET_NAME}(?:\\s[^<>]{0,300})?` +
+                    `|[\\w.:-]{1,60}\\s[^<>]{0,300}?\\b(?:key|name)\\s*=\\s*["'][^"'<>]{0,80}${SECRET_NAME}["'][^<>]{0,300})>)` +
+                    `(?!\\s*<\\/?\\w)(?:<!\\[CDATA\\[[^\\r\\n]{1,1000}?\\]\\]>|[^<]+)(?=<\\/)`,
+                'gi',
+            ),
+            `$1${REDACTED}`,
+        );
+
+        // Assignment-style secrets: keep the key, redact the value. There is no
+        // boundary before the key, so `DB_PASSWORD` and `dbPassword` match too. A
+        // quoted value is redacted up to its closing quote. An unquoted one ends at
+        // whitespace, `;`, or a comma that starts the next field. The name and the
+        // value can also be separate fields: `name: DB_PASSWORD, value: …`.
+        const key = `(${SECRET_NAME}\\\\?["']?\\s*[:=]\\s*` +
+            `|\\b(?:key|name)["']?\\s*[:=]\\s*["']?[\\w.:/-]{0,60}?${SECRET_NAME}["']?[\\s,]+["']?value["']?\\s*[:=]\\s*)`;
+        const quoted = /"(?:[^"\\\r\n]|\\.)+"|'(?:[^'\\\r\n]|\\.)+'/.source;
+        const bare = /(\\?["']?)(?:[^\s"'<>,;\\]|\\(?!["'])|,(?=[^\s"'])(?![\w.-]+\s*[:=])){4,}/.source;
+        out = out.replace(new RegExp(`${key}(?:(${quoted})|${bare})`, 'gi'), (_m, k: string, q?: string, open?: string) =>
+            q ? `${k}${q[0]}${REDACTED}${q[0]}` : `${k}${open}${REDACTED}`,
         );
 
         // Generic high-entropy standalone strings (conservative: long + mixed).
@@ -129,15 +200,6 @@ export class Anonymizer {
         );
 
         return out;
-    }
-
-    private looksLikeCredentialUri(uri: string): boolean {
-        // Redact data-store URIs outright; only redact http(s) when they embed
-        // `user:pass@` credentials to avoid nuking ordinary documentation links.
-        if (/^https?:\/\//i.test(uri)) {
-            return /^https?:\/\/[^/@\s]+:[^/@\s]+@/i.test(uri);
-        }
-        return true;
     }
 
     private isHighEntropy(token: string): boolean {
@@ -153,27 +215,38 @@ export class Anonymizer {
     private replaceIPs(text: string): string {
         let out = text;
 
-        // IPv4 (optionally with a CIDR suffix). Octets validated in the replacer.
+        // IPv6 first, so an embedded IPv4 tail (`::ffff:192.0.2.1`) goes with it.
+        // Match each whole run of hex and colons, then keep only real addresses:
+        // times (`12:34:56`) and MACs are not valid IPv6.
         out = out.replace(
-            /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/\d{1,2})?\b/g,
-            (match, a, b, c, d, cidr) => {
-                const octets = [a, b, c, d].map(Number);
-                if (octets.some((o) => o > 255)) return match;
-                return this.surrogateIPv4(`${a}.${b}.${c}.${d}`) + (cidr || '');
+            /(?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:[0-9A-Fa-f:]+(?:(?:\.\d{1,3}){3}(?!\d))?/g,
+            (match, offset: number, str: string) => {
+                const before = str[offset - 1] ?? '';
+                const after = str.slice(offset + match.length, offset + match.length + 1);
+                let head = '';
+                let addr = match;
+                if (/[A-Za-z0-9]/.test(before)) {
+                    // `addr:fe80::1` is a label and an address; `std::dec` is neither.
+                    if (!addr.startsWith(':')) return match;
+                    head = ':';
+                    addr = addr.slice(1);
+                }
+                const tail = /[^:]:$/.test(addr) ? ':' : '';
+                if (tail) addr = addr.slice(0, -1);
+                if (/[A-Za-z]/.test(after) || (addr.endsWith('::') && after === '-') || !isIPv6(addr)) return match;
+                // Too short to be more than code such as the slice `xs[1::2]`.
+                if (addr !== '::1' && addr.replace(/[^0-9A-Fa-f]/g, '').length < 4) return match;
+                return head + this.surrogateIPv6(addr) + tail;
             },
         );
 
-        // IPv6 (full/compressed) with optional CIDR suffix.
+        // IPv4. Octets validated in the replacer; a CIDR suffix is left in place.
         out = out.replace(
-            /\b(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4})*(?:\/\d{1,3})?\b/g,
-            (match) => {
-                if (!match.includes(':') || !/[0-9A-Fa-f]/.test(match)) return match;
-                // A bare six-group, two-hex-per-group token is a MAC address
-                // (including our own surrogate MACs) — leave it to the MAC pass.
-                if (/^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(match)) return match;
-                const [addr, cidr] = match.split('/');
-                if (addr.split(':').filter(Boolean).length < 2) return match;
-                return this.surrogateIPv6(addr) + (cidr ? `/${cidr}` : '');
+            /(?<!\d)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)/g,
+            (match, a, b, c, d) => {
+                const octets = [a, b, c, d].map(Number);
+                if (octets.some((o) => o > 255)) return match;
+                return this.surrogateIPv4(`${a}.${b}.${c}.${d}`);
             },
         );
 
@@ -203,17 +276,19 @@ export class Anonymizer {
     // ─── D. Emails ────────────────────────────────────────────────────────────
 
     private replaceEmails(text: string): string {
+        // Starting only where a run of local-part characters starts keeps this linear
+        // on long dotted or hyphenated lines.
         return text.replace(
-            /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-            (match) => {
+            /(?<![\p{L}\p{N}._%+-])([._%+-]*)([\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}.-]+\.\p{L}{2,})(?![\p{L}\p{N}])/gu,
+            (_m, lead: string, match: string) => {
                 const cached = this.emailCache.get(match);
-                if (cached) return cached;
+                if (cached) return lead + cached;
                 const at = match.lastIndexOf('@');
                 const local = match.slice(0, at);
                 const domain = match.slice(at + 1);
                 const surrogate = `${this.surrogateLocalPart(local)}@${this.surrogateEmailDomain(domain)}`;
                 this.emailCache.set(match, surrogate);
-                return surrogate;
+                return lead + surrogate;
             },
         );
     }
@@ -279,7 +354,7 @@ export class Anonymizer {
 
     private replaceUUIDs(text: string): string {
         return text.replace(
-            /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g,
+            /(?<![A-Za-z0-9])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![A-Za-z0-9])/g,
             (match) => {
                 const cached = this.uuidCache.get(match);
                 if (cached) return cached;
@@ -304,7 +379,7 @@ export class Anonymizer {
 
     private replaceMACs(text: string): string {
         return text.replace(
-            /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g,
+            /(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![A-Za-z0-9])/g,
             (match) => {
                 const cached = this.macCache.get(match);
                 if (cached) return cached;
@@ -326,20 +401,38 @@ export class Anonymizer {
     // ─── D. Credit cards ──────────────────────────────────────────────────────
 
     private replaceCreditCards(text: string): string {
-        return text.replace(/\b(?:\d[ -]?){13,19}\b/g, (match) => {
-            const digits = match.replace(/[ -]/g, '');
-            if (digits.length < 13 || digits.length > 19) return match;
-            // Repeated-digit runs (notably the all-zero surrogates emitted by the
-            // UUID and MAC passes) pass Luhn trivially but are never real cards.
-            if (/^(\d)\1*$/.test(digits)) return match;
-            if (!this.passesLuhn(digits)) return match;
-            // Mask everything but the final four digits, preserving separators.
-            let seen = 0;
-            const total = digits.length;
-            return match.replace(/\d/g, (dch) => {
-                seen++;
-                return seen > total - 4 ? dch : 'X';
-            });
+        // The usual card layouts first, tried at every position, so a neighbouring
+        // expiry date, CVV or quantity can't be read as part of the number.
+        const layouts = /(?<![A-Za-z0-9])(?=(\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})(?![A-Za-z0-9]))/g;
+        let out = '';
+        let from = 0;
+        for (const m of text.matchAll(layouts)) {
+            if (m.index < from) continue;
+            const masked = this.maskCard(m[1]);
+            if (masked === m[1]) continue;
+            out += text.slice(from, m.index) + masked;
+            from = m.index + m[1].length;
+        }
+        out += text.slice(from);
+        // Then digits grouped any other way.
+        return out.replace(/(?<![A-Za-z0-9])(?:\d[ -]?){13,19}\b/g, (match) => this.maskCard(match));
+    }
+
+    private maskCard(match: string): string {
+        const digits = match.replace(/[ -]/g, '');
+        if (digits.length < 13 || digits.length > 19) return match;
+        // No card number starts with 0, but the surrogates emitted by the UUID
+        // and MAC passes do, and some of them pass Luhn.
+        if (digits.startsWith('0')) return match;
+        // Repeated-digit runs pass Luhn trivially but are never real cards.
+        if (/^(\d)\1*$/.test(digits)) return match;
+        if (!this.passesLuhn(digits)) return match;
+        // Mask everything but the final four digits, preserving separators.
+        let seen = 0;
+        const total = digits.length;
+        return match.replace(/\d/g, (dch) => {
+            seen++;
+            return seen > total - 4 ? dch : 'X';
         });
     }
 
@@ -361,7 +454,7 @@ export class Anonymizer {
     // ─── D. US Social Security Numbers ────────────────────────────────────────
 
     private replaceSSNs(text: string): string {
-        return text.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '000-00-0000');
+        return text.replace(/(?<![A-Za-z0-9])\d{3}-\d{2}-\d{4}(?![A-Za-z0-9])/g, '000-00-0000');
     }
 
     // ─── D. Internal FQDNs ────────────────────────────────────────────────────
@@ -371,8 +464,8 @@ export class Anonymizer {
         for (const suffix of this.config.internalDomainSuffixes) {
             if (!suffix) continue;
             const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const re = new RegExp(`\\b([A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)\\.${escaped}\\b`, 'gi');
-            out = out.replace(re, (_m, host: string) => `${host}.${this.config.replacementDomainSuffix}`);
+            const re = new RegExp(`(?<=[A-Za-z0-9-])\\.${escaped}\\b`, 'gi');
+            out = out.replace(re, () => `.${this.config.replacementDomainSuffix}`);
         }
         return out;
     }
@@ -385,9 +478,13 @@ export class Anonymizer {
         // Only replace within identifier-style tokens: whitespace-free runs that
         // contain at least one digit, underscore, or hyphen. This prevents keywords
         // like "CON" from matching inside natural language words ("config", "connect").
+        // In a dotted name without any of those (`portal.contoso.com`), a keyword
+        // has to be a whole label.
+        const label = new RegExp(`(?<![A-Za-z])(?:${this.keywordRe!.source})(?![A-Za-z])`, 'gi');
         return text.replace(/[^\s"'`]+/g, (token) => {
-            if (!/[\d_-]/.test(token)) return token;
-            return this.applyKeywordMap(token);
+            if (/[\d_-]/.test(token)) return this.applyKeywordMap(token);
+            if (/[A-Za-z]\.[A-Za-z]/.test(token)) return token.replace(label, (m) => this.applyKeywordMap(m));
+            return token;
         });
     }
 

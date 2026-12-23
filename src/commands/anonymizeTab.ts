@@ -26,17 +26,12 @@ export function readConfig(resource?: vscode.Uri): AnonymizerConfig {
 
 /**
  * Resolve the source document to anonymize.
- * The `editor/title/context` menu passes the tab's resource URI; when invoked
- * from the command palette we fall back to the active editor.
+ * The `editor/title/context` menu passes the tab's resource URI; the command
+ * palette passes nothing, so the active editor is used. A tab that can't be opened
+ * as text is an error: anonymizing some other file instead would be misleading.
  */
 async function resolveSourceDocument(resource?: vscode.Uri): Promise<vscode.TextDocument | undefined> {
-    if (resource) {
-        try {
-            return await vscode.workspace.openTextDocument(resource);
-        } catch {
-            // Fall through to the active editor below.
-        }
-    }
+    if (resource) return vscode.workspace.openTextDocument(resource);
     return vscode.window.activeTextEditor?.document;
 }
 
@@ -48,11 +43,11 @@ async function resolveSourceDocument(resource?: vscode.Uri): Promise<vscode.Text
 function anonUri(source: vscode.TextDocument): vscode.Uri {
     if (source.isUntitled) {
         const name = source.fileName.split('/').pop() ?? 'Untitled';
-        return vscode.Uri.parse(`untitled:anon_${name}`);
+        return vscode.Uri.from({ scheme: 'untitled', path: `anon_${name}` });
     }
     const dir = source.uri.path.substring(0, source.uri.path.lastIndexOf('/'));
     const base = source.uri.path.split('/').pop() ?? 'file';
-    return vscode.Uri.parse(`untitled:${dir}/anon_${base}`);
+    return vscode.Uri.from({ scheme: 'untitled', path: `${dir}/anon_${base}` });
 }
 
 /**
@@ -74,8 +69,11 @@ export async function anonymizeTabCommand(resource?: vscode.Uri): Promise<void> 
     const untitledUri = anonUri(source);
     const duplicate = await vscode.workspace.openTextDocument(untitledUri);
     const edit = new vscode.WorkspaceEdit();
-    edit.insert(untitledUri, new vscode.Position(0, 0), sanitized);
-    await vscode.workspace.applyEdit(edit);
+    // Replace, not insert: an unsaved copy from an earlier run is reused.
+    edit.replace(untitledUri, new vscode.Range(0, 0, duplicate.lineCount, 0), sanitized);
+    if (!(await vscode.workspace.applyEdit(edit))) {
+        throw new Error('could not write the anonymized copy.');
+    }
     await vscode.languages.setTextDocumentLanguage(duplicate, source.languageId);
     await vscode.window.showTextDocument(duplicate, { preview: false });
 }

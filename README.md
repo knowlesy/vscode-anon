@@ -1,18 +1,15 @@
 # Tab Anonymizer
 
 <p align="center">
-  <img src="icon.png" width="128" alt="Tab Anonymizer Logo">
-</p>
-
-<p align="center">
   <strong>Right-click any editor tab to get an unsaved, deterministically anonymized duplicate.</strong>
 </p>
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=knowlesy.tab-anonymizer"><img src="https://img.shields.io/badge/VS_Marketplace-Extension-blue?logo=visual-studio-code" alt="VS Marketplace"></a>
-  <a href="https://github.com/knowlesy/vscode-anon/actions"><img src="https://github.com/knowlesy/vscode-anon/actions/workflows/ci.yml/badge.svg" alt="Build Status"></a>
   <a href="https://github.com/knowlesy/vscode-anon/blob/main/LICENSE"><img src="https://img.shields.io/github/license/knowlesy/vscode-anon" alt="License"></a>
 </p>
+
+![A config file on the left and its anonymized copy on the right](images/anonymized-tab.png)
 
 ## Features
 
@@ -35,7 +32,7 @@ A new unsaved editor opens containing the sanitized text. The command is also av
 
 ## Configuration
 
-All settings live under the `tabAnonymizer.*` namespace:
+All settings live under the `tabAnonymizer.*` namespace. In a folder you haven't trusted, only your own user settings apply, so the folder can't turn redaction off:
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |

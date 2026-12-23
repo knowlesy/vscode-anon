@@ -2,7 +2,7 @@
   "name": "tab-anonymizer",
   "displayName": "Tab Anonymizer",
   "description": "Right-click any editor tab to create an unsaved, deterministically anonymized duplicate — secrets, IPs, emails and identifiers obfuscated.",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "publisher": "knowlesy",
   "engines": {
     "vscode": "^1.85.0"
@@ -23,6 +23,27 @@
   },
   "icon": "icon.png",
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Settings from the folder are ignored until you trust it.",
+      "restrictedConfigurations": [
+        "tabAnonymizer.customKeywords",
+        "tabAnonymizer.redactSecrets",
+        "tabAnonymizer.anonymizeIPs",
+        "tabAnonymizer.anonymizeEmails",
+        "tabAnonymizer.preserveRoleEmails",
+        "tabAnonymizer.roleEmailAccounts",
+        "tabAnonymizer.anonymizeUUIDs",
+        "tabAnonymizer.anonymizeMACs",
+        "tabAnonymizer.anonymizeCreditCards",
+        "tabAnonymizer.anonymizeSSNs",
+        "tabAnonymizer.totalDomainObfuscation",
+        "tabAnonymizer.internalDomainSuffixes",
+        "tabAnonymizer.replacementDomainSuffix"
+      ]
+    }
+  },
   "activationEvents": [],
   "contributes": {
     "commands": [
